@@ -17,6 +17,12 @@ public actor ParadeeModelStore {
     /// Models root every asset of this store resolves under (`nil` = the
     /// default TTS cache root).
     nonisolated let directory: URL?
+    // Exact-folder offline mode for a host app that ships its own download of the
+    // `paradee-8m-coreml` repo layout (`v1.3/<variant>/`, `v1.3/g2p/`, `kokoro/`): files
+    // resolve under this folder, ModelHub is never called, a missing file throws.
+    // wangqi modified 2026-12-10
+    /// Exact model folder (`nil` = upstream behaviour: `directory` + download).
+    nonisolated let modelDirectory: URL?
     private let computeUnits: MLComputeUnits
 
     private var textModel: MLModel?
@@ -28,11 +34,16 @@ public actor ParadeeModelStore {
         version: ParadeeVersion = .v13,
         variant: ParadeeVariant = .int8,
         directory: URL? = nil,
+        // Exact-folder offline mode, see `modelDirectory`. // wangqi modified 2026-12-10
+        modelDirectory: URL? = nil,
         computeUnits: MLComputeUnits = .cpuOnly
     ) {
         self.version = version
         self.variant = variant
-        self.directory = directory
+        // In exact-folder mode the Kokoro English frontend reads `<modelDirectory>/kokoro/`.
+        // wangqi modified 2026-12-10
+        self.directory = modelDirectory ?? directory
+        self.modelDirectory = modelDirectory
         self.computeUnits = computeUnits
     }
 
@@ -115,6 +126,17 @@ public actor ParadeeModelStore {
     }
 
     private func ensureDownloaded(_ repo: Repo, required: Set<String>) async throws -> URL {
+        // Exact-folder offline mode: resolve the repo subpath under `modelDirectory`, never
+        // download, and name the first missing file. // wangqi modified 2026-12-10
+        if let modelDirectory {
+            let repoDir = Self.offlineRepoDirectory(repo, in: modelDirectory)
+            for name in required.sorted()
+            where !FileManager.default.fileExists(atPath: repoDir.appendingPathComponent(name).path) {
+                throw ParadeeError.modelFileNotFound(
+                    "\(Self.relativeSubpath(of: repo))/\(name) (offline folder \(modelDirectory.path))")
+            }
+            return repoDir
+        }
         let modelsRoot = try directory ?? Self.defaultCacheRoot()
         let repoDir = modelsRoot.appendingPathComponent(repo.folderName)
         let allPresent = required.allSatisfy {
@@ -129,6 +151,32 @@ public actor ParadeeModelStore {
             throw ParadeeError.downloadFailed("\(error)")
         }
         return repoDir
+    }
+
+    // Exact-folder offline mode helpers. // wangqi modified 2026-12-10
+    /// `paradee-8m-coreml/v1.3/int8` -> `v1.3/int8`: the repo subpath without the repo name.
+    static func relativeSubpath(of repo: Repo) -> String {
+        let prefix = "paradee-8m-coreml/"
+        let folder = repo.folderName
+        return folder.hasPrefix(prefix) ? String(folder.dropFirst(prefix.count)) : folder
+    }
+
+    static func offlineRepoDirectory(_ repo: Repo, in modelDirectory: URL) -> URL {
+        modelDirectory.appendingPathComponent(relativeSubpath(of: repo), isDirectory: true)
+    }
+
+    /// Exact-folder mode: `<modelDirectory>/kokoro/` must hold the Kokoro G2P assets and the
+    /// lexicons for `british` (American always; British too when asked). Throws naming the first
+    /// missing file; never downloads.
+    nonisolated func checkOfflineEnglishFrontend(british: Bool) throws {
+        guard let modelDirectory else { return }
+        let kokoroDir = modelDirectory.appendingPathComponent(Repo.kokoro.folderName, isDirectory: true)
+        var names = ModelNames.G2P.requiredModels.sorted()
+        names.append(LexiconAssetCache.englishFileName(british: false))
+        if british { names.append(LexiconAssetCache.englishFileName(british: true)) }
+        for name in names where !FileManager.default.fileExists(atPath: kokoroDir.appendingPathComponent(name).path) {
+            throw ParadeeError.modelFileNotFound("\(Repo.kokoro.folderName)/\(name) (offline folder \(modelDirectory.path))")
+        }
     }
 
     private func loadModel(repoDir: URL, fileName: String, computeUnits: MLComputeUnits? = nil) throws -> MLModel {

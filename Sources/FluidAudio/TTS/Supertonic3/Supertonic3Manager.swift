@@ -39,6 +39,8 @@ public actor Supertonic3Manager {
     private let logger = AppLogger(category: "Supertonic3Manager")
 
     private let directory: URL?
+    // Exact-folder offline mode (see `Supertonic3ModelStore.modelDirectory`). // wangqi modified 2026-12-10
+    private let modelDirectory: URL?
     private let computeUnits: MLComputeUnits
     private let vectorEstimatorOption: Supertonic3VectorEstimator
 
@@ -51,10 +53,15 @@ public actor Supertonic3Manager {
     ///     `.aneBucketed(.int4)` is 48 MB smaller but chunks text at 70 characters.
     public init(
         directory: URL? = nil,
+        // Exact-folder offline mode: load from this folder as is, never download; voice styles
+        // are then read with `Supertonic3VoiceStyle.load(from: <folder>/voice_styles/<id>.json)`.
+        // wangqi modified 2026-12-10
+        modelDirectory: URL? = nil,
         computeUnits: MLComputeUnits = .cpuAndNeuralEngine,
         vectorEstimator: Supertonic3VectorEstimator = .default
     ) {
         self.directory = directory
+        self.modelDirectory = modelDirectory
         self.computeUnits = computeUnits
         self.vectorEstimatorOption = vectorEstimator
     }
@@ -79,8 +86,9 @@ public actor Supertonic3Manager {
     public func initialize() async throws {
         if synthesizer != nil { return }
 
+        // wangqi modified 2026-12-10
         let store = Supertonic3ModelStore(
-            directory: directory, computeUnits: computeUnits,
+            directory: directory, modelDirectory: modelDirectory, computeUnits: computeUnits,
             vectorEstimator: vectorEstimatorOption)
         try await store.loadIfNeeded()
         let indexerURL = try await store.unicodeIndexerURL()

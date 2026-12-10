@@ -49,12 +49,20 @@ public actor ParadeeManager {
         version: ParadeeVersion = .v13,
         variant: ParadeeVariant = .int8,
         directory: URL? = nil,
+        // Exact-folder offline mode: `modelDirectory` holds the `paradee-8m-coreml` layout
+        // (`v1.3/<variant>/`, `v1.3/g2p/`) plus `kokoro/` (Kokoro G2P + lexicon caches); nothing
+        // is downloaded and a missing file throws `ParadeeError.modelFileNotFound`.
+        // wangqi modified 2026-12-10
+        modelDirectory: URL? = nil,
         computeUnits: MLComputeUnits = .cpuOnly
     ) {
         self.version = version
         self.store = ParadeeModelStore(
-            version: version, variant: variant, directory: directory, computeUnits: computeUnits)
-        self.englishG2P = G2PModel.shared(directory: directory)
+            version: version, variant: variant, directory: directory, modelDirectory: modelDirectory,
+            computeUnits: computeUnits)
+        // The BART G2P reads `<models root>/kokoro/`: the exact folder in offline mode.
+        // wangqi modified 2026-12-10
+        self.englishG2P = G2PModel.shared(directory: modelDirectory ?? directory)
     }
 
     /// Download (if missing) and load both models, the vocab, the G2P (v1.3)
@@ -70,6 +78,11 @@ public actor ParadeeManager {
         let voices = voices ?? Set(version.voices)
         for voice in voices {
             try checkVoice(voice)
+        }
+        // Exact-folder offline mode: check the English frontend files up front (British lexicon
+        // only when a British voice is prepared). // wangqi modified 2026-12-10
+        if voices.contains(where: \.language.isEnglish) {
+            try store.checkOfflineEnglishFrontend(british: voices.contains(where: \.isBritish))
         }
         try await store.loadIfNeeded()
         if version.usesParadeeG2P {
@@ -169,6 +182,14 @@ public actor ParadeeManager {
     /// (`<directory>/kokoro/`), next to the Paradee models.
     private func ensureEnglishFrontend() async throws {
         guard !englishFrontendReady else { return }
+        // Exact-folder offline mode: no fetch; the files must be in `<modelDirectory>/kokoro/`.
+        // wangqi modified 2026-12-10
+        if store.modelDirectory != nil {
+            try store.checkOfflineEnglishFrontend(british: false)
+            try await englishG2P.ensureModelsAvailable()
+            englishFrontendReady = true
+            return
+        }
         // G2PModel.loadIfNeeded only reads from disk, so fetch the assets
         // explicitly first.
         try await KokoroAneResourceDownloader.ensureG2PAssets(directory: store.directory)
@@ -260,9 +281,18 @@ public actor ParadeeManager {
         do {
             let vocab = try await store.vocabulary()
             punctuation = Set(vocab.map.keys.filter { !$0.isLetter && !$0.isNumber && !$0.isWhitespace })
-            if let kokoroDir = await KokoroAneResourceDownloader.ensureEnglishLexicon(
-                directory: store.directory, british: british)
-            {
+            // Exact-folder offline mode: read the lexicon from `<modelDirectory>/kokoro/`, never
+            // download; a missing file throws here and falls back to the G2P with a warning.
+            // wangqi modified 2026-12-10
+            let resolvedKokoroDir: URL?
+            if store.modelDirectory != nil {
+                try store.checkOfflineEnglishFrontend(british: british)
+                resolvedKokoroDir = store.directory?.appendingPathComponent(Repo.kokoro.folderName, isDirectory: true)
+            } else {
+                resolvedKokoroDir = await KokoroAneResourceDownloader.ensureEnglishLexicon(
+                    directory: store.directory, british: british)
+            }
+            if let kokoroDir = resolvedKokoroDir {
                 let cache = british ? britishLexiconCache : americanLexiconCache
                 try await cache.ensureLoaded(
                     kokoroDirectory: kokoroDir, allowedTokens: Set(vocab.map.keys.map(String.init)),

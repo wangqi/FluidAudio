@@ -20,6 +20,10 @@ public actor Supertonic3ModelStore {
     private let logger = AppLogger(category: "Supertonic3ModelStore")
 
     private let directory: URL?
+    // Exact-folder offline mode: the folder that holds the `supertonic-3-coreml` layout itself
+    // (not a models root that gets `supertonic-3` appended). Nothing is downloaded; a missing
+    // file throws `modelFileNotFound`. // wangqi modified 2026-12-10
+    private let modelDirectory: URL?
     private let computeUnits: MLComputeUnits
     let veOption: Supertonic3VectorEstimator
 
@@ -39,10 +43,13 @@ public actor Supertonic3ModelStore {
 
     public init(
         directory: URL? = nil,
+        // Exact-folder offline mode, see `modelDirectory`. // wangqi modified 2026-12-10
+        modelDirectory: URL? = nil,
         computeUnits: MLComputeUnits = .cpuAndNeuralEngine,
         vectorEstimator: Supertonic3VectorEstimator = .default
     ) {
         self.directory = directory
+        self.modelDirectory = modelDirectory
         self.computeUnits = computeUnits
         self.veOption = vectorEstimator
     }
@@ -69,8 +76,21 @@ public actor Supertonic3ModelStore {
     public func loadIfNeeded() async throws {
         if textEncoderModel != nil { return }
 
-        let repoDir = try await Supertonic3ResourceDownloader.ensureModels(
-            directory: directory, veVariant: veOption.downloadVariant)
+        // Exact-folder offline mode: check the variant's load set (bucket models included, so a
+        // partial folder fails at load, not mid-synthesis) and never download.
+        // wangqi modified 2026-12-10
+        let repoDir: URL
+        if let modelDirectory {
+            let required = ModelNames.Supertonic3.requiredFiles(veVariant: veOption.downloadVariant)
+            for name in required.sorted()
+            where !FileManager.default.fileExists(atPath: modelDirectory.appendingPathComponent(name).path) {
+                throw Supertonic3Error.modelFileNotFound("\(name) (offline folder \(modelDirectory.path))")
+            }
+            repoDir = modelDirectory
+        } else {
+            repoDir = try await Supertonic3ResourceDownloader.ensureModels(
+                directory: directory, veVariant: veOption.downloadVariant)
+        }
         self.repoDirectory = repoDir
 
         // tts.json — optional override of the compile-time defaults. If parsing
