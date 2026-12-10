@@ -201,3 +201,17 @@ No catalogue row is added this run. Each candidate is a **decision for the user*
 
 **macOS cannot verify:** the iOS 27 Kokoro BNNS advisory and the new `.cpuOnly` PostAlbert / native Alignment route
 on device (R1); the SME robotic-onset bug (A19 Pro / A20 / M5); background (ANE-only) behaviour of every row.
+
+---
+
+## Addendum 2026-12-10: Paradee and Supertonic-3 exact-folder loading (fork `8b0c8012`)
+
+The app catalogues Paradee 8M (`fa-paradee-8m`) and Supertonic 3 (`fa-supertonic-3`) from the
+`flyingfishinwater/fluidaudios` mirror, so both now have a consumer. Upstream's `directory:` entry points resolve a
+repo subfolder and download through ModelHub when a file is missing; the fork adds `modelDirectory:` to
+`ParadeeManager` / `ParadeeModelStore` and `Supertonic3Manager` / `Supertonic3ModelStore`, which read the given
+folder exactly, check the load set up front (Paradee: G2P + us / gb lexicons; Supertonic: `requiredFiles(veVariant:
+"ane-int6")`), never download, and throw `modelFileNotFound` naming the missing file. Additive; upstream signatures
+unchanged. Paradee's English frontend writes `*_lexicon_cache.derived-*.bin` (~8.6 MB, `LexiconDerivedCache`) into
+`<pack>/kokoro/` on first use. Integration: `helper/docs/audio-fluidaudio.md` "Paradee 8M and Supertonic 3".
+
