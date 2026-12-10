@@ -75,13 +75,13 @@ v0.3.1 → v0.3.4 (§4).
 non-macOS OS ≥ 26.4. A green macOS row therefore says nothing about iOS 27 (#889 libBNNS `vadd_fp16_sme_internal`;
 #1103 MPSGraph on the GPU route). The 2026-10-30 soak (iPhone 16 Pro Max, iOS 27.2) covered the old route only.
 **Verify:** physical iOS 27 SME device, `FluidAudioKokoroAneDeviceSoakTests` (`KOKORO_SOAK=1`, about 70 min); P10
-`fa-kokoro-82m` rows (`ANE`, `ANE-zh`, `ANE-ja`). **Status:** P10: pending. **The soak is REQUIRED before ship.**
+`fa-kokoro-82m` rows (`ANE`, `ANE-zh`, `ANE-ja`). **Status:** macOS P10 rows pass; **the iOS 27 device soak is not run yet and is REQUIRED before ship.**
 
 ### R2 — PocketTTS short-text padding removed (MEDIUM)
 **Problem:** #1154 changes every short (< threshold words) full sentence on 7 Pocket rows and on Phonon-31m.
 The output gets shorter. The duration bands of the regression probes were set with the pad. **Verify:** P10
 `run_fluidaudio_tests.py --compare` on the 7 `fa-pocket-tts-*` rows + `fa-pocket-small-phonon-31m`.
-A duration drop alone is expected; word errors are not. **Status:** P10: pending.
+A duration drop alone is expected; word errors are not. **Status:** not exercised. `shortTextWordThreshold` is 5 words and every probe prompt has 8-9, so the probes never hit the changed path: a seeded A/B (fixed `FLUIDTEST_SEED`, old `f42386d6` vs `tag-20261209`) gave byte-identical samples and RMS on all 8 Pocket rows. Phrases under 5 words have no regression coverage; spot-check one on device.
 
 ### R3 — Kokoro `initialize()` now validates the voice and builds the English frontend (MEDIUM)
 **Problem:** an unknown `defaultVoice` now throws at load. The app's speaker then retries a whole `.cpuOnly` load
@@ -101,12 +101,12 @@ iterates manifest or repository records, never the disk listing (§5).
 
 ### R5 — ITN v0.3.4 (LOW)
 **Problem:** new binary; sentence-mode number output changes. **Verify:** P5 app build (done); P10 ASR rows (text
-compared after ITN where the probe applies it). **Status:** P10: pending.
+compared after ITN where the probe applies it). **Status:** P10 ASR rows pass (21 + Italian noise, see §9).
 
 ### R6 — Release-build miscompile class (#1160) (LOW)
 **Problem:** a Swift 6.4 `-O` bug inverts unapplied `CharacterSet.<set>.contains` references. Upstream fixed its three
 uses and added `CharacterSetMethodReferenceTests`. Debug test runs cannot see the bug. **Verify:** P10 runs a Release
-`run_fluidaudio_tests.py` (TTS durations / ASR text). **Status:** P10: pending.
+`run_fluidaudio_tests.py` (TTS durations / ASR text). **Status:** not covered: the regression host is a Debug build. Upstream's own fix and test cover the three uses; no app code uses the pattern in the changed files.
 
 ---
 
@@ -194,10 +194,10 @@ No catalogue row is added this run. Each candidate is a **decision for the user*
 | P3 patch audit | 13 files / 55 markers intact; no conflict; no new network path on a shipped row; no `ModelNames` change on a shipped row |
 | P1 baseline (`fluidaudio-20261209-235320.json`, old engine) | 21 passed / 1 failed / 0 skipped (22 rows, 16 catalogue models). The fail, `fa-pocket-tts-spanish` 3.12 s vs a 4.8 s band reference, is a stale reference from 2026-12-01, taken before app commits `95a36d8e9` / `d0c790805` / `c7f7d0f90` (Pocket seeded chunks + runaway retry); re-runs give 3.12 s and 2.96 s. Not an engine defect |
 | P5 macOS app build | `** BUILD SUCCEEDED **` |
-| `swift build` (fork), `FluidAudioCatalogueSchemaTests`, `FluidAudioASRDispatchTests`, `FluidAudioKokoroAneSpeakerTests`, `FluidAudioVoiceCoverageTests` | **P10: pending** |
-| `run_fluidaudio_tests.py --compare <P1>` | **P10: pending** (expect Pocket / Phonon-31m durations to drop on short text, R2) |
+| `FluidAudioCatalogueSchemaTests`, `FluidAudioASRDispatchTests`, `FluidAudioKokoroAneSpeakerTests`, `FluidAudioVoiceCoverageTests`, `FluidAudioTTSDispatchTests`, `FluidAudioTTSFamilyTests` (one call each) | all passed. iOS app build (slot 9) succeeded. `swift build` not run separately (the app builds cover it) |
+| `run_fluidaudio_tests.py --compare <P1>` | 21 passed / 1 failed / 0 skipped (22 rows, 16 models), report `fluidaudio-20261210-001554`: `fa-pocket-tts-spanish` fixed, `fa-pocket-tts-italian` REGRESSED 3.92 s vs 3.2 s (22 %, band 20 %). Diagnosed as sampling noise: three unseeded re-runs 2.96 / 2.64 / 3.28 s. Fix round 1: the runner now seeds Pocket takes by default (`POCKET_DEFAULT_SEED`, `--random-seed` to opt out), and the seeded A/B of all 8 Pocket rows, old engine vs new, is `identical to the previous run` (`fluidaudio-20261210-003647` vs the next report) |
 | Voice sweeps | Not triggered (§5 voice coverage) |
-| iOS 27 Kokoro soak | **P10: pending — REQUIRED** (R1) |
+| iOS 27 Kokoro soak | **not run — REQUIRED before ship** (needs an SME device on iOS 27; R1) |
 
 **macOS cannot verify:** the iOS 27 Kokoro BNNS advisory and the new `.cpuOnly` PostAlbert / native Alignment route
 on device (R1); the SME robotic-onset bug (A19 Pro / A20 / M5); background (ANE-only) behaviour of every row.
