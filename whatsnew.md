@@ -1,114 +1,112 @@
-# FluidAudio Upgrade Notes: tag-20261030 → tag-20261113
+# FluidAudio Upgrade Notes: tag-20261113 → tag-20261209
 
-**Merged:** 2026-11-13 · **Upstream:** FluidInference/FluidAudio `main` (**61 commits**, up to `d653a34a`,
-2026-11-11), podspec **v0.18.0 → v0.18.3** · **Merge:** `c4f36c1b` (old fork head `dcf2ea9b`)
+**Merged:** 2026-12-09 · **Upstream:** FluidInference/FluidAudio `main` (**59 commits**, up to `21da845b`,
+2026-12-09), podspec **v0.18.3 → v0.18.6** · **Merge:** `1118b766` (old fork head `f42386d6`)
 **Integration doc:** `helper/docs/audio-fluidaudio.md` · **Consumers:** `libs/audio/fluidaudio/`,
 `libs/audio/voiceclone/fluidaudio/VoiceCloneFluidPocketBuilder.swift`, `libs/audio/ITNHelper.swift`,
 `SpeechHelper.createFluidAudioSpeaker` / `makeJobSpeaker`, `views/audio/fluidaudio/FluidAudioModelManager.swift`
 
-Most of the 61 commits are quality fixes on paths the app already runs. Long-form Parakeet v3 / Japanese
-decoding gets several seam and opening-speech repairs. Cohere cuts Japanese and Chinese long audio at pauses.
-PocketTTS sentence chunking is smarter. Kokoro ANE Mandarin follows misaki v1.1 more closely. **One
-ship-blocker was found in the tests, not in shipped behaviour (#1089):** `PocketTtsLanguage.english` now names
-Kyutai's new `english_2026-10` checkpoint (`v2.1/english_2026-10`). The April pack the
-`fa-pocket-tts-english` row ships, in `v2.1/english`, is now `.english2026Apr`. The app now maps the row to
-`.english2026Apr` (option A), so users keep the files they already have; adopting 2026-10 is a P8 candidate.
-No fork patch was lost (P3: 13 source files / 55 markers, unchanged). No new network path is reachable from a
-shipped row. `Package.swift` is unchanged.
+Most of the 59 commits are on paths the app does not run: the Cohere Transcribe 2.0 / 2.0 Nano work (the
+app's Cohere row is in no tier), Kokoro ANE-v3 (the app runs the legacy chain), Paradee, Supertonic-3,
+Phonon-2.5 ASR, Parakeet *streaming* (`SlidingWindowAsrManager`) and vocabulary boosting. **The item that matters
+most for iOS is the shipped Kokoro ANE route.** PostAlbert now runs on `.cpuOnly` in the default preset on every OS
+(#1205), and the legacy Alignment stage is copied natively instead of running the `KokoroAlignment` graph (#1207).
+Together they change the compute route of `fa-kokoro-82m` on every device, so **the iOS 27 device soak is required
+again** (R1). PocketTTS stops padding short sentences with 8 leading spaces (#1154), which upstream found made the packs
+repeat words. That is an audible change on every `fa-pocket-tts-*` row and on `fa-pocket-small-phonon-31m`.
+No silent ship-blocker was found. No fork patch was lost (P3: 13 files / 55 markers). No new network path is
+reachable from a shipped row. No catalogue row changes in this run. One dependency moved: `NemoTextProcessing`
+v0.3.1 → v0.3.4 (§4).
 
 ---
 
 ## 1. Upstream changes, by area
 
-### 1.1 ASR, the shipped paths (`AsrManager` batch v3 / tdtJa, `StreamingEouAsrManager`, Cohere, Paraformer, SenseVoice)
+### 1.1 TTS, the shipped rows (Kokoro ANE legacy, PocketTTS, PocketTTS small / Phonon-31m)
 
 | Commit | What it does | Reaches the app? |
 |---|---|---|
-| `8ff96513` #1056 | Long-form v3: the post-merge repair also probes the span before the first token, so lost opening speech is recovered | **Yes**: `fa-parakeet-tdt-v3` with audio longer than one window |
-| `b20d2098` #1061, `f59050ed` #1097, `30379135` #1128, `e000dfde` #1111 | Seam-gap repair probes every inter-word gap ≥ 0.5 s (was 1.5 s). A window that opens mid-word joins the previous text. A re-spelled word at a seam replaces the kept one. Pending tokens are flushed at an interior window ending in a pause | **Yes**: v3 long-form text at window seams. More probes, so long files decode a little slower |
-| `b3eda843` #1098, `70f44050` #1125, `eff40bde` #1143, `a99f5e4a` | tdtJa long-form: no mel context by default; only gaps ≥ 1.5 s are probed; the seam re-decodes a time tail and drops duplicate kept tokens | **Yes**: `fa-parakeet-ctc-ja` long audio |
-| `9c9f630b` #1134, `b7610fcf` #1021 | `ASRConfig.resamplerQuality` (default `.balanced`); `AudioConverter(resamplerQuality:)`; streaming file conversion without the 4 GiB cap | No: the app resamples to 16 kHz itself and calls `transcribe(samples)`; all new parameters are defaulted |
-| `a31f1515` #1136 | EOU `rearm(keepTranscript:)` (opt-in). Buffered-chunk drains now run one at a time; `reset()` waits for a running drain | **Partly**: `fa-parakeet-eou-120m`. `rearm` is not called. The drain serialization runs on every `process` / `finish` / `reset` and is bounded (a cancelled drain throws at the next chunk) |
-| `9a404d63` #1109 | Raw encoder-outputs callback on streaming managers | No (opt-in) |
-| `ba90110a` #1146 | Cohere `transcribeLong`: Japanese / Chinese audio is cut into 10–20 s chunks at pauses, joined without a separator | **Yes**: the Cohere row with `ja` / `zh` audio over 35 s |
-| `b5813507` #1082, `d11c64d3` #1096 | SenseVoice emotion / event / language confidence from the query logits; pads to the lengths the loaded encoder accepts (fp32) | Compiles unchanged. The app reads `transcribeDetailed` text + language only; it ships int8 |
-| `e1bc22be` #1120 | Currency symbols are script-neutral in `TokenLanguageFilter` | v3 with a language hint only |
-| vocab: `66a239a3`, `5fff83ae`, `ca9fece9`, `bc025775`, `02bcb9a4`, `9e07b657`, `9e6723c5`, `8303caeb`, `608ec6a7` | Vocabulary boosting / CTC rescoring fixes | No (no custom vocabulary) |
-| `653386fa` #1142, `a36629c2` #1145 | Nemotron multilingual: opt-in split 2240 ms encoder, `encoder_v2.mlmodelc` for M2/M3 ANEs | No (§6) |
+| `af6a539a` #1205 (#1155, #1200) | **PostAlbert on `.cpuOnly`** in `aneTailGpu`, `aneTailCpu` and the init default: its second and later 48-token calls failed on the ANE on some devices | **Yes, output-changing route**: `fa-kokoro-82m` (all of `ANE`, `ANE-zh`, `ANE-ja`). `.default` = `aneTailCpu` on 27 |
+| `da9d930b` #1207 (#1201) | **Legacy Alignment copied natively** (`KokoroAneV3Alignment.expand`); 48-token chunks no longer trap in BNNS. The `KokoroAlignment` graph is still loaded but not run | **Yes, output-changing route**: `fa-kokoro-82m`. Intended bit-equivalent; removes one BNNS call site |
+| `7c30d888` #1206 (#889) | `InputAllocation` (tail slack, the old behaviour, by default) + a DEBUG-only `assertOverreadSafe` before each prediction | Default unchanged; Debug builds assert |
+| `993a9ff5` #1210 | `initialize()` loads the manager's `defaultVoice` pack, so an unknown voice throws `voiceNotFound` at load, not at first synthesis | **Yes, behaviour**: see §5 (the app passes a catalogue voice) |
+| `e459efdf` #1211 | `LexiconDerivedCache`: a `us_lexicon_cache.derived-<json16>-<filter16>.bin` (~4 MB) written next to `us_lexicon_cache.json`. `initialize()` now builds the English frontend eagerly (~50 ms from the cache, ~470 ms + ~100 MB transient from the JSON on first launch) | **Yes**: English variant load. Output intended identical; the cost moves from the first request to `initialize()`. New file in the pack folder (§5) |
+| `c380b8e0` #1212 (#1135) | `KokoroAneVocoderPrecision.automatic` (new default): fp32 Vocoder only for passes ≥ 640 acoustic frames on the CPU path | No: the app passes explicit `.float32` (falls back to `.float16` when the bundle is missing). Opportunity (§7) |
+| `16780f04` #1160 | Swift 6.4 `-O` miscompile: release builds trimmed the first and last word of each `PhonemeChunker.chunk` chunk (since #1153, which was in tag-20261113) | **Not audibly**: Kokoro goes through `chunkRanges`, which upstream measured as rendering the same length before and after. The broken `chunk` entry point is Paradee / Inflect / StyleTTS2, none shipped. Our Release builds have carried the miscompiled code since tag-20261113 |
+| `2bb58671` #1238 (#1227) | `PhonemeChunker.chunkRanges(weight:)` scalar-weighted chunking for Inflect | No: Kokoro passes no weight (weight 1, same windows) |
+| `d5267c0a` #1154 | **PocketTTS: no 8-space leading pad on short sentences** (< `shortTextWordThreshold` words); the extra EOS frames stay | **Yes, output-changing**: all 7 `fa-pocket-tts-*` rows and `fa-pocket-small-phonon-31m` (`PocketTtsSmallSession` calls the same `PocketTtsSynthesizer.normalizeText`). Short utterances get shorter and stop repeating words |
+| `242f2a0b` #1189 | PocketTTS capitalizes the first letter after opening quotes/brackets | **Yes, output-changing** (same rows as above), quoted sentence starts only |
+| `c188bc10` #1213, `88ace97e` #1209, `fa0a2e86` #1208, `39af81aa` #1198, `2fcece78` #1187, `c62c3b20`, `0b928de9` | Kokoro ANE-v3: folded generator (beta), sentence streaming, 7 fast buckets, es/fr on English assets, native Alignment, custom routing | No (v3 not used; §6) |
+| `052df51a` #1161, `5be40c5e` #1220, `01830620` #1219, `a6d9b6cb` #1199, `3b31a5c3` #1196 | Paradee v1.3, Supertonic-3 int6 default, Chatterbox tokenizer | No (no consumer) |
 
-### 1.2 TTS
+### 1.2 ASR, VAD, diarization, ITN
 
 | Commit | What it does | Reaches the app? |
 |---|---|---|
-| `a3303b54` #1089 | **`.english` = `v2.1/english_2026-10`** (new weights, voices incl. `daan`, temperature 0.3, re-projects cloned voices). The April pack becomes `.english2026Apr` (`v2.1/english`). All synthesize / session APIs take `temperature: Float? = nil` → `language.defaultTemperature` | **Yes, handled**: the app maps `fa-pocket-tts-english` → `.english2026Apr` (§5). It passes its own temperature (0.7), so the default change does not reach it |
-| `16d0a174` #935, `da7a72ce` #1122, `9599521c` #1121, `22f0ffb1` #1132 | PocketTTS chunking: oversized sentences cut at more punctuation with balanced word splits; no sentence end at a period inside a word or at a decimal; closing quotes stay with their sentence | **Yes**: all 6 `fa-pocket-tts-*` rows; better pauses and fewer mid-number cuts |
-| `e43ff1a5` #1058 | Session-lifetime test + docs | No |
-| `810a0bd7` #1137, `e63b5230` #1138 | `KokoroAneVocoderPrecision`: opt-in fp32 `KokoroVocoder_v2.mlmodelc` fixes a robotic first ~1 s of long utterances on SME chips (A19 Pro, A20, M5) on the Core ML CPU path. Default stays fp16 | **No change by default** (the app passes nothing). The bug it fixes **does affect the app** on those chips: an opportunity (§7) |
-| `d98ec82b` #1131 | `KokoroAneManager.setPunctuationPauses(_:)` | No: not called, so `KokoroAnePauses.spans` returns `[]` and the chain is unchanged |
-| `d2bfd78d` #1129, `4b53afa7` #1130, `74f2ed5a` #1055 | Kokoro Mandarin G2P: misaki v1.1 spaces, word slashes, erhua R; g2pW keeps to the mainland dict; word order around a custom-lexicon hit. `/` is now a chunk boundary | **Yes**: Kokoro `ANE-zh` voices; Mandarin phonemes differ |
-| `ee78635d` #1104 | Kokoro ANE-v3 follows the OS 27 default routing | No (the app runs the legacy chain) |
-
-### 1.3 Diarization, speaker, download, other
-
-- `d28bde8d` #1081 offline diarizer keeps overlap; `41c53ce4` #1091 Sortformer predicts every frame;
-  `392ff8f6` #1148 drains Core ML outputs per batch. **No**: the app diarizes with `Nemotron3Diarizer` only.
-- `00efd686` #1099, `d3aab8fa` #1094 CAM++ `_v2` models + per-utterance fbank mean. **No** (the app has no CAM++).
-- `fc74bdff` #1150 `ModelCache.validateCompiledModelLayout` now requires a complete `model.mil` + every
-  `@model_path/` weight (or `model.espresso.net`, or pipeline stages); a size mismatch re-downloads.
-  `96b25669` #1090 resumes interrupted downloads instead of purging. **No**: both live on `ModelHub` / the
-  managed cache; the app's directory loaders (`loadLocal`, `ParaformerModels.load`, `SenseVoiceModels.load`,
-  the Kokoro / PocketTTS flat paths) do not call them. P3 re-ran the stricter check over every shipped flat
-  folder in `/Volumes/ssd2t/fluidaudio/`: all real bundles pass.
-- `4e8b59d1` #1083 LFM3 Core AI metadata; podspec 0.18.1–0.18.3; showcase / README / CI commits. Nothing.
+| `2cb1cc88` #1168, `e2ea498d` #1188 | TDT v3: the joint's top-K outputs are backed, so steps skip Core ML's slow path | **Yes (perf)**: `fa-parakeet-tdt-v3` batch decoding; output intended identical |
+| `87114807` #1169 | `TokenLanguageFilter`: Czech/Slovak letter exclusion | No: the app passes no language hint to `AsrManager.transcribe` |
+| `af67bf1c` #1164, `ceb3b7e7` #1192, `e51d0274` #1202 | Streaming window re-decode / seam fixes in `AsrManager.transcribeChunk` | No: called only by `SlidingWindowAsrManager`. The app's batch path goes through `ChunkProcessor`, and its streaming path is EOU |
+| `60bbdaf0` #1178, `3fb5b6fd` #1197, `fec6ef35` #1186, `eb280ced` #1176, `f1fe01cd` #1173 | Opt-in batch window reuse; vocabulary / CTC-spotter fixes | No (opt-in; no custom vocabulary) |
+| `5da66243` #1174 | Unified RNNT decoder tensor reuse | No (Unified not used) |
+| `b0ca295a` #1171 | Nemotron streaming `encoder_int8_v2` (M2 ANE) | No: `fa-nemotron3-diarizer` is the diarizer, not `StreamingNemotronAsrManager` |
+| `12be90c4` #1216 | Phonon-2.5 ASR moves to `ferdinandl007/phonon-2.5-ane-coreml`, ANE by default | No (no row; §6) |
+| `5ce73147` #1234, `72f73569`, `7d042341`, `c95fd7a2`, `aea3724a`, `ff94e141`, `4f2da071`, `752caf5e`, `21da845b` | Cohere Transcribe 2.0 / 2.0 Nano, word timestamps, x*x re-exports (#1242), IOSurface KV reuse, autorelease pools, opt-in pause chunking | **Only via `fa-cohere-transcribe`, which is in no tier.** `transcribeLong(audio:models:language:)` and `loadModels(encoderDir:decoderDir:vocabDir:decoderVariant:computeUnits:)` keep their defaulted signatures (P5 build green) |
+| `4ce08d26` #1158 | **NemoTextProcessing v0.3.4**: sentence-mode ITN fixes ("two hundred and fifty-five dollars"), and a Rust panic returns NULL instead of aborting; new opt-in `smallNumbersAsWords` | **Yes**: `ITNHelper.normalizeASRText` → `TextNormalizer.normalizeSentence` (5 call sites). Transcript numbers can read differently |
+| `3ecbf6b3` #1165 | `AudioConverter` reuses its `AVAudioConverter` | No: the app resamples itself |
+| VAD (Silero), `Diarizer/` | **No change in range** | — |
+| `27dfd8d1`, showcase / README / podspec bumps (`e0c6103b`, `84f3724a`, `db4a69cf`) | CLI / docs | No |
 
 ---
 
 ## 2. What users get from this merge
 
-- **Long Parakeet transcriptions lose fewer words**: opening speech is recovered, and short pauses at window
-  seams are repaired (v3 and Japanese).
-- **Long Japanese and Chinese Cohere transcriptions keep whole sentences**: audio is cut at pauses.
-- **PocketTTS reads long sentences with better pauses**: no breaks inside numbers, abbreviations or quotes.
-- **Kokoro Mandarin reads more naturally**: word boundaries, erhua and mainland readings.
-- English PocketTTS voices and voice clones sound exactly as before (the April pack is kept on purpose).
+- **Short PocketTTS sentences stop repeating words** and lose a short silence at the start. This holds in every language and for Phonon voices.
+- **Quoted sentences read with a capital first word** in PocketTTS ("\"Hello,\" she said").
+- **Kokoro survives 48-token chunks on devices whose ANE failed PostAlbert**, and avoids one BNNS call site in Alignment.
+- **Kokoro English loads its lexicon faster after the first launch** (the derived cache). The first spoken sentence no longer pays the lexicon load.
+- **Long Parakeet v3 transcriptions decode a little faster.**
+- **Spoken numbers in transcripts are normalized more correctly**, and a bad ITN input can no longer crash the app.
 
 ## 3. Risk assessment — 6 risks (1 high, 2 medium, 3 low)
 
-### R1 — iOS 27 Kokoro BNNS advisory still in force; macOS cannot verify it (HIGH, unchanged)
-**Problem:** `isBnnsCrashProneOS` changed only in its comment; it is still **false on macOS 27** and true on every
-non-macOS OS ≥ 26.4, so a green macOS row says nothing about iOS 27 (#889 libBNNS `vadd_fp16_sme_internal`;
-#1103 MPSGraph abort on the GPU route). `KokoroAneComputeUnits` (`aneTailCpu` on 27) and the default fp16
-vocoder are unchanged. The chain gained a no-op pause hook and a range-based chunker. **Verify:** physical
-iOS 27 SME device, `FluidAudioKokoroAneDeviceSoakTests` (`KOKORO_SOAK=1`, about 70 min). **Status:** the
-2026-10-30 soak passed (iPhone 16 Pro Max, iOS 27.2, `aneTailCpu`, 1 348 exports). The route did not change
-in this range, so a re-soak is advised, not required.
+### R1 — Kokoro ANE route changed; the iOS 27 advisory is unverifiable on macOS (HIGH)
+**Problem:** PostAlbert moves to `.cpuOnly` (#1205), and Alignment is now a native copy (#1207), in the shipped `.default` route
+(`aneTailCpu` on 27). `isBnnsCrashProneOS` / `osAdvisory` are **unchanged**: still **false on macOS 27** and true on every
+non-macOS OS ≥ 26.4. A green macOS row therefore says nothing about iOS 27 (#889 libBNNS `vadd_fp16_sme_internal`;
+#1103 MPSGraph on the GPU route). The 2026-10-30 soak (iPhone 16 Pro Max, iOS 27.2) covered the old route only.
+**Verify:** physical iOS 27 SME device, `FluidAudioKokoroAneDeviceSoakTests` (`KOKORO_SOAK=1`, about 70 min); P10
+`fa-kokoro-82m` rows (`ANE`, `ANE-zh`, `ANE-ja`). **Status:** P10: pending. **The soak is REQUIRED before ship.**
 
-### R2 — PocketTTS English rename (MEDIUM, fixed in the app)
-**Problem:** with the old mapping the app and the schema test asked for `.english` = `v2.1/english_2026-10`.
-The app still loaded the April files (flat, `skipDownload: true`), but cloned voices took the new reprojection
-branch: a missing-assets warning, and the regression probe ran at 0.3.
-`testPocketTTSSubpathsMatchTheEnginesOwnLayout` failed. **Fix:** row → `.english2026Apr`; the test and the
-probe resolve the language by engine layout (§5). **Verify:** `FluidAudioCatalogueSchemaTests`; P10
-`run_fluidaudio_tests.py` `fa-pocket-tts-english` (plain + cloned pass). **Status:** pending P10.
+### R2 — PocketTTS short-text padding removed (MEDIUM)
+**Problem:** #1154 changes every short (< threshold words) full sentence on 7 Pocket rows and on Phonon-31m.
+The output gets shorter. The duration bands of the regression probes were set with the pad. **Verify:** P10
+`run_fluidaudio_tests.py --compare` on the 7 `fa-pocket-tts-*` rows + `fa-pocket-small-phonon-31m`.
+A duration drop alone is expected; word errors are not. **Status:** P10: pending.
 
-### R3 — Parakeet long-form decoding changes (MEDIUM)
-**Problem:** #1056 / #1061 / #1098 / #1111 / #1125 / #1128 / #1143 change which text survives at seams. The gap
-floor drops from 1.5 s to 0.5 s, so there are more probe decodes. **Verify:** P10 `fa-parakeet-tdt-v3` and
-`fa-parakeet-ctc-ja` against the P1 transcripts (the probes are short, so seam logic is barely exercised);
-a long Meetings recording on device. **Status:** pending P10.
+### R3 — Kokoro `initialize()` now validates the voice and builds the English frontend (MEDIUM)
+**Problem:** an unknown `defaultVoice` now throws at load. The app's speaker then retries a whole `.cpuOnly` load
+with the same voice before it reports the error, so a bad job-spec voice costs two model loads instead of one failed
+synthesis. The eager frontend adds up to ~470 ms and ~100 MB of transient memory to the first English load after
+install. **Verify:** `FluidAudioKokoroAneSpeakerTests`; P10 Kokoro rows; Audiobook / Text to Audio job with a
+catalogue voice on device. **Status:** audited (§5). Catalogue voices exist on disk. Not fixed (no break).
 
-### R4 — EOU drain serialization (LOW)
-**Problem:** #1136 makes `reset()` wait for a running drain. `cancelStreaming()` → `reset()` after a feed was
-cancelled: the drain throws at its next `checkCancellation`, so the wait is bounded by one chunk. **Verify:**
-P10 EOU row; on device, cancel keyboard dictation mid-utterance, then dictate again. **Status:** audited.
+### R4 — Derived lexicon cache file in the Kokoro pack folder (LOW)
+**Problem:** `us_lexicon_cache.derived-*.bin` (~4 MB) is written next to `us_lexicon_cache.json`, at the root of
+`models/fluidaudio/FluidInference_kokoro-82m-coreml/`. That folder is under `models/` and can resolve into iCloud
+Drive when the toggle is on, so the file would sync. Its name is keyed by content, so a synced copy is valid on
+every device, and `load` validates digests (a placeholder or corrupt file falls back to the JSON). On a read-only
+linked folder the write fails and is only logged. **Verify:** `FluidAudioCatalogueSchemaTests`; on device, Kokoro
+English twice, then the model's Verify / Refresh Files. **Status:** audited: every completeness and verify check
+iterates manifest or repository records, never the disk listing (§5).
 
-### R5 — PocketTTS chunker rewrite (LOW)
-**Problem:** #935 / #1121 / #1122 / #1132 change chunk boundaries, so durations shift a little. **Verify:** P10
-6 PocketTTS rows (median-of-3 duration band). **Status:** pending P10.
+### R5 — ITN v0.3.4 (LOW)
+**Problem:** new binary; sentence-mode number output changes. **Verify:** P5 app build (done); P10 ASR rows (text
+compared after ITN where the probe applies it). **Status:** P10: pending.
 
-### R6 — Kokoro Mandarin phonemes (LOW)
-**Problem:** #1129 / #1130 / #1055 change zh phonemes, and `/` is a chunk boundary. **Verify:** P10
-`fa-kokoro-82m:ANE-zh`. **Status:** pending P10.
+### R6 — Release-build miscompile class (#1160) (LOW)
+**Problem:** a Swift 6.4 `-O` bug inverts unapplied `CharacterSet.<set>.contains` references. Upstream fixed its three
+uses and added `CharacterSetMethodReferenceTests`. Debug test runs cannot see the bug. **Verify:** P10 runs a Release
+`run_fluidaudio_tests.py` (TTS durations / ASR text). **Status:** P10: pending.
 
 ---
 
@@ -116,18 +114,17 @@ P10 EOU row; on device, cancel keyboard dictation mid-utterance, then dictate ag
 
 | File | Resolution |
 |---|---|
-| `TTS/KokoroAne/Assets/KokoroAneResourceDownloader.swift` | Upstream added `additionalModelNames` (fp32 vocoder); the explicit-directory short-circuit still runs first |
-| `TTS/PocketTTS/Assets/PocketTtsResourceDownloader.swift` | Gate is now `reprojectsSharedEncoder`; the flat return and the `skipDownload` throw both still come before any fetch |
-| `TTS/PocketTTS/Pipeline/PocketTtsModelStore.swift`, `PocketTtsManager.swift` | `isEnglish`; temperature default `nil` → pack default. Patches intact |
-| `ASR/Parakeet/Streaming/EOU/StreamingEouAsrManager.swift` | Both per-utterance EOU markers intact beside upstream's opt-in `rearm()` and serialized drain |
+| `ModelNames.swift` | `overrideFolderNames` and the `folderName` override check intact beside the new Cohere 2.0 / Paradee v1.3 / Phonon-2.5 / `encoder_int8_v2` entries |
+| `TTS/KokoroAne/KokoroAneManager.swift` | G2P load-first gate intact; the new eager `ensureEnglishPhonemizer()` goes through the patched `ensureEnglishLexicon` (flat override root, no network from the app) |
+| `Package.swift`, `Package@swift-6.2.swift` | `.swiftLanguageMode(.v5)` intact in both |
 
-**Inventory:** 13 source files, **55 → 55** markers (P3, `git grep -c "wangqi modified"` at `dcf2ea9b` vs the
-merge). The other 8 patched files (`ModelNames` overrides, G2P, MultilingualG2P, VadManager, TtsCacheDirectory,
-PocketTtsSmall) are not in the merge diff. Nothing absorbed, nothing added.
+**Inventory:** 13 source files, **55 → 55** markers (P3, `f42386d6` vs the merge). The other 9 patched files are not in
+the merge diff. Nothing absorbed, nothing restored, no conflicts.
 
 ### Dependencies
 
-No dependency move. `Package.swift` / `Package@swift-6.2.swift` unchanged (Swift 5 mode, TTS/Diarizer traits on).
+`NemoTextProcessing` binaryTarget **v0.3.1 → v0.3.4** in both manifests (new URL + checksum, a GitHub zip fetched at
+package resolve). Upstream moved it for #1156 (ITN fixes, panic → NULL). Test resource `ASR/Cohere/Fixtures` was added.
 
 ---
 
@@ -135,57 +132,58 @@ No dependency move. `Package.swift` / `Package@swift-6.2.swift` unchanged (Swift
 
 | Symbol the app calls | Change | Our usage / fix |
 |---|---|---|
-| `PocketTtsManager(language:directory:skipDownload:)` | `.english` now = `v2.1/english_2026-10` | **Fixed**: `FluidAudioPocketTTSSpeaker.pocketTtsLanguage(from:)` returns `.english2026Apr` for `fa-pocket-tts-english` (was `.english`) |
-| `PocketTtsManager.synthesize(text:voice:/voiceData:temperature:)` | `temperature: Float?` (nil → pack default) | none: the app passes its setting (default 0.7) |
-| `PocketTtsResourceDownloader.ensureMimiEncoder`, `cloneVoice`, `save/loadClonedVoice` | `.english2026Apr` uses the shared encoder, no reprojection (same as the old `.english`) | none |
-| `KokoroAneManager(variant:defaultVoice:directory:computeUnits:)`, `initialize`, `synthesize(text:voice:speed:)` | New defaulted `vocoderPrecision:` (.float16); no-op pauses; range chunker | none |
-| `AsrModels.loadLocal(from:version:)`, `AsrManager()`, `transcribe(_:decoderState:)` | Long-form seam / opening repairs; `ASRConfig` defaulted additions | none |
-| `StreamingEouAsrManager` `reset` / `process` / `finish` | Serialized drains; `rearm` opt-in | none |
-| `CoherePipeline.transcribeLong` | ja / zh pause chunks | none |
-| `ParaformerModels.load`, `SenseVoiceModels.load`, `SenseVoiceManager.transcribeDetailed` | SenseVoice tag scores, padding | none |
-| `Nemotron3Models` / `Nemotron3Diarizer`, `VadManager(modelDirectory:)`, `PocketTtsSmallManager`, `TextNormalizer` | Unchanged | none |
+| `KokoroAneManager(variant:defaultVoice:directory:computeUnits:vocoderPrecision:)`, `initialize(preloadVoices:)` | New defaulted `prewarm:`. Loads `defaultVoice` (throws `voiceNotFound`). Eager English frontend. PostAlbert `.cpuOnly`, native Alignment | None needed. `loadManagerIfNeeded(voice:)` passes `resolvedVoice`, which `TTSVoiceResolver.healedVoice` heals against the row's catalogue (else `engine.defaultVoice`, `af_heart` / pack default); a job-spec override passes through unhealed (it failed before too, at synthesis). Voice packs come from `ANE*/voices/` or are converted locally from `voices/<id>.json` (fork patch) |
+| `KokoroAneVocoderPrecision` | `.automatic` added (upstream default) | App passes explicit `.float32`/`.float16`. Note (P3): `FLUIDAUDIO_KOKORO_VOCODER=automatic` now parses and logs "float16 (env)" — debug-only, left |
+| `LexiconDerivedCache` file in the pack root | New unlisted file | Tolerated: `DownloadManagerCoreML.isDownloadComplete` / `verifyDownload` / `verifyAgainstRepository` / `regenerateManifest` and `ManifestResync.staleFiles` walk manifest or repo records only. `FluidAudioModelManager.fallbackCheckModelExists` / `clearEmptyLeftoverFolder` only look for `.mlmodelc` / non-dot payload. Storage counts ~4 MB more. Delete removes the folder. Precedent: the speaker already writes converted `ANE/voices/<id>.bin` files into the pack |
+| `PocketTtsManager` / `PocketTtsSmallManager` synthesize, sessions | `normalizeText` drops the short-text pad; quote-aware capitalisation | None (output change, R2) |
+| `AsrManager()` + `transcribe(_:decoderState:)`, `AsrModels.loadLocal(from:version:)` | Backed top-K joint outputs; Czech/Slovak filter (needs a hint) | None |
+| `StreamingEouAsrManager`, `ParaformerManager`, `SenseVoiceManager.transcribeDetailed`, `VadManager(modelDirectory:)`, `Nemotron3Diarizer` | Unchanged in range | None |
+| `CoherePipeline.loadModels(encoderDir:…decoderVariant:computeUnits:)`, `transcribeLong` | New defaulted parameters (`model:` default `.transcribeMarch2026`, chunking options) | None (row in no tier) |
+| `TextNormalizer.normalizeSentence(_:)` (`ITNHelper`) | v0.3.4 behaviour; new overload with `smallNumbersAsWords` | None |
 
-No app code switches exhaustively over `PocketTtsLanguage` (new `.english2026Apr`) or the new
-`KokoroAneVocoderPrecision` / `AudioConverter.ResamplerQuality`. `FluidAudioModelManager` does not import
-FluidAudio; `SpeechHelper.createFluidAudioSpeaker` / `makeJobSpeaker` dispatch by model id and are unaffected.
+No app switch over `KokoroAneVocoderPrecision`, `Repo`, `PocketTtsLanguage` or `CohereAsrConfig.Model` is
+exhaustive. `SpeechHelper.createFluidAudioSpeaker` / `makeJobSpeaker` dispatch by model id and are unaffected.
+`FluidAudioModelManager` does not import FluidAudio. **No forced app fix in this upgrade.**
 
-**Tests changed:** `FluidAudioCatalogueSchemaTests.testPocketTTSSubpathsMatchTheEnginesOwnLayout` resolves the
-pack as the one `PocketTtsLanguage` whose `repoSubdirectory` is the subpath's tail. Exactly one must match,
-so a wrong or ambiguous subpath still fails. `FluidAudioCatalogueRegressionTests.probePocketTTS` maps
-`FLUIDTEST_LANGUAGE` (the pack folder) the same way, and runs the cloned pass for both English cases.
+**Voice coverage (catalogue-models §4a):** the range touches **no** voice file, voice enum or prompt folder of a shipped
+TTS row. `KokoroAneConstants.swift` is not in the diff (the `*Voices` lists are unchanged), and neither is any PocketTTS
+`constants_bin` / `voices/` / `voices_catalog.jsonl` handling or `ModelNames` entry for Pocket / Phonon-31m / Kokoro legacy
+(only the comment on `vocoderFloat32` changed). The voice work in the range (`fa0a2e86` es/fr voice validation,
+`052df51a` Paradee voices) is v3 or Paradee only. No §4a sweep is triggered. The output changes in R1 and R2 apply to every voice
+alike and are covered by the per-row regression in P10.
 
 ---
 
 ## 6. New models that would need new app code
 
-| Model | Size | New class? | Upstream API it would wrap |
-|---|---|---|---|
-| **Kyutai PocketTTS English 2026-10** (#1089) | one `v2.1/<lang>` pack (same layout as April) + root `encoder_recover_pinv.bin` | **No**: a new row (`fa-pocket-tts-english-2026-10`) + a `-2026-10` suffix in `pocketTtsLanguage(from:)` | `PocketTtsManager(language: .english, …)`; cloning re-projects (`speaker_proj_weight.bin`, `encoder_recover_pinv.bin`) |
-| **Nemotron multilingual streaming** (`encoder_v2` #1145, split encoder #1142) | per tier: `encoder_v2.mlmodelc` in `encoder-v2/<tier>ms/` | **Yes**: `FluidAudioNemotronStreamingASR` (the app has no Nemotron streaming wrapper) | `StreamingNemotronMultilingualAsrManager`, `loadModels(from:splitEncoderDirectory:)` |
-| **CAM++ `_v2`** (#1099) | `CamPlusPreprocessor_v2` + `CamPlusPlus_v2` | **Yes**: a speaker-embedding class (e.g. `FluidAudioSpeakerEmbedder`) if speaker ID is ever wanted | `CampPlusEmbedder` / `CampPlusModels` |
+No catalogue row is added this run. Each candidate is a **decision for the user**:
 
-Carried from tag-20261030, still not built: PocketTTS small 18m/7m/2m (rows only, now that
-`FluidAudioPocketTTSSmallSpeaker` ships `fa-pocket-small-phonon-31m`), LFM3-Audio-2B (over cap),
-Phonon-2.5 and Bark 3.0 / 3.0 Clean (`FluidAudioASR` branch), Nemotron Unified 0.6B (`FluidAudioUnifiedASR`),
-Nemotron 3.5 Lite (over cap), Paradee v1.2 (`FluidAudioParadeeSpeaker`), Canary, Kokoro ANE-v3, Supertonic-3 v2.
+| Model | Size (load set) | New class / code? | Upstream API it would wrap |
+|---|---|---|---|
+| **Cohere Transcribe 2.0 Nano** (`FluidInference/cohere-transcribe-2.0-nano-coreml/q8`, 450M, 14 languages, Apache-2.0) | **585.3 MB** with word timestamps (`cohere_encoder_v3` 361.3 + `cohere_decoder_cache_external_v4` 168.2 + `cohere_alignment_head` 53.9 + `alignment_tokenizer.json` 1.6 + `vocab.json` 0.3; `ModelNames.CohereTranscribe.requiredModelsWithWordTimestamps`). Without timestamps: 529.8 MB. Both are under the 700 MB ASR cap; the repo folder is 2.9 GB because it also holds `.mlpackage` and older exports | **No new class**: a branch in `FluidAudioASR` (the 03-2026 branch hard-codes `decoderVariant: .v2` and the default `model:`), a new `repoMap` id, a row, mirror upload, `FluidAudioASRDispatchTests` / schema expectations | `CoherePipeline.loadModels(…, model: .transcribe2Nano)`, `transcribeLong`, word timings (#1237) |
+| Cohere Transcribe 2.0 (`…/cohere-transcribe-2.0-coreml/f16`) | ~4.34 GB load set (encoder 3 952 MB) | Over the 700 MB ASR cap: not a candidate | same, `.transcribe2` |
+| **Phonon-2.5 ANE ASR** (`ferdinandl007/phonon-2.5-ane-coreml`, weights CC-BY-4.0) | 358 MB (Encoder 321, Decoder 24, Joint 13, Preprocessor) | `FluidAudioASR` branch (`AsrModels` with `AsrModelVersion.phonon25`) | `AsrManager` + `AsrModels` with `AsrModelVersion.phonon25` |
+| **Paradee-8M v1.3** (+ eSpeak-free G2P, Hindi / French / Spanish voices) | int8 11.7 MB + g2p 4.0 MB | **Yes**: `FluidAudioParadeeSpeaker` | `ParadeeManager` (`initialize(voices:)` replaces the old `initialize()`; v1.3 load path) |
+| **Supertonic-3** (int6 default, 110-char chunks) | not computed (the HF tree listing is paginated); `ModelNames.Supertonic3` set + int6 `VectorEstimatorVariants/` | **Yes**: `FluidAudioSupertonicSpeaker` | `Supertonic3Manager` |
+| **Kokoro ANE-v3** (folded generator, beta; es/fr on English assets; sentence streaming) | v3 asset set (fold packages, fp32 vocoder) | **Yes**: a v3 load path in `FluidAudioKokoroAneSpeaker` (`version: .v3`) + v3 mirror folder + a new device soak | `KokoroAneManager(version: .v3, …)`, `KokoroAneV3Assets` |
 
 ## 7. Opportunities (not built)
 
 | Upstream feature | Consumer that would use it | Value |
 |---|---|---|
-| `vocoderPrecision: .float32` (`KokoroVocoder_v2.mlmodelc`, 47 MB per variant folder) | `FluidAudioKokoroAneSpeaker` on SME chips | Fixes the robotic first second of long utterances on A19 Pro / A20 / M5. The vocoder takes ~2.8x longer (0.53 → 1.49 s per 23.6 s of audio on an iPhone 17 Pro Max). Needs the file in `ANE/`, `ANE-ja/`, `ANE-zh/` on the mirror and a device soak |
-| `setPunctuationPauses(_:)` | Kokoro Mandarin (`、` `，` get 50–125 ms) | Natural pauses for zh long-form / Text to Audio |
-| EOU `rearm(keepTranscript:)` | `FluidAudioASR` streaming (keyboard dictation) | Could replace the fork's per-utterance EOU patch with the upstream API |
-| SenseVoice emotion / event tags | Meetings | Emotion / laughter / applause markers |
-| PocketTTS English 2026-10 | new row | Reads sentence-final numbers and years; new voice `daan` |
+| `KokoroAneVocoderPrecision.automatic` | `FluidAudioKokoroAneSpeaker.vocoderPrecision` | fp16 speed for passes < 640 frames (≤ ~16 s), fp32 only where the SME onset bug appears. Needs the soak |
+| `KokoroAnePrewarm` (`.stages`, `.baseAlbert`) | Kokoro | v3 only; no effect on legacy |
+| `TextNormalizer.normalizeSentence(_:maxSpanTokens:smallNumbersAsWords:)` | `ITNHelper` | Keep "one" / "two" as words in dictation |
+| Cohere 2.0 Nano word timestamps | Meetings / Transcribe with a Cohere row | Word-level timings for a 14-language model |
 
 ## 8. Deliberately not adopted
 
 | Upstream addition | Why not |
 |---|---|
-| `.english` → `english_2026-10` for the existing `fa-pocket-tts-english` row | It would change what an installed row means: the files on disk are the April pack, while `.english` asks for 2026-10 behaviour (temperature 0.3 by default, re-projected clones that need assets the row does not ship). New weights would need new mirror files and a re-download. Kept on `.english2026Apr` (option A). **Option B, a candidate for P8:** an additive row `fa-pocket-tts-english-2026-10`, `repo_subpath pocket-tts-coreml/v2.1/english_2026-10`. Mirror additions (none uploaded yet): `v2.1/english_2026-10/{cond_prefill,flow_decoder_fused,flowlm_step,mimi_decoder}.mlmodelc`, `constants_bin/*` (incl. `speaker_proj_weight.bin`, voice `daan`), `manifest.json`, and the root `pocket-tts-coreml/encoder_recover_pinv.bin`. Needs a quality check vs April |
-| fp32 Kokoro vocoder | Opt-in upstream; needs mirror files and an iOS 27 soak (§7) |
-| Nemotron multilingual encoder_v2 / split, CAM++ v2, vocabulary boosting fixes, raw encoder callback, resampler quality | No consumer in the app |
+| New models in §6 | Each needs app code; decided per run with the user |
+| Kokoro ANE-v3 / folded generator | Beta upstream; new assets and a new soak |
+| `.automatic` vocoder precision | App policy is explicit fp32 (2026-11-13); switching changes a soaked route |
+| Parakeet streaming fixes, batch window reuse, vocabulary boosting, Czech/Slovak filter, Nemotron `encoder_int8_v2`, `--files-from` CLI | No consumer in the app |
 
 ---
 
@@ -193,13 +191,13 @@ Nemotron 3.5 Lite (over cap), Paradee v1.2 (`FluidAudioParadeeSpeaker`), Canary,
 
 | Check | Result |
 |---|---|
-| P3 patch audit | 13 files / 55 markers intact; no new network path on a shipped row; `ModelNames` change on a shipped row only via `PocketTtsLanguage.english` (handled) |
-| `swift build` (fork, P3 and P6) | Build complete, 0 errors |
-| App builds (P5 macOS, P10 iOS) | macOS app build green; iOS test build (`run_tests.sh --build`, slot 9) green |
-| `FluidAudioCatalogueSchemaTests`, `FluidAudioASRDispatchTests` | 13/13 and 11/11 pass (with the §5 test change) |
-| `run_fluidaudio_tests.py --compare <P1>` | 20/1/0 first run (`fluidaudio-20261113-184104`); the one FAIL, `fa-pocket-tts-italian` RMS 40% over a single-take P1 value 0.05447, was sampling noise (old-engine history 0.0447-0.1078). Probe now records the median RMS of its 3 takes; three new-engine runs 0.07758 / 0.0819 / 0.08085 sit within 4.9% of the old-engine history median 0.07706, accepted as the new baseline (`fluidaudio-20261113-184820`, advisor decision). All other 20 rows unchanged. |
-| Voice sweeps (`voice_sweep.py`) | PocketTTS en (April pack) / fr / de / it / pt / es 26/26 each; Kokoro ANE Mandarin 103/103; Kokoro ANE Japanese 4/5, `jf_tebukuro` 0/3 as on 2026-11-07 (already excluded from the row) |
-| iOS 27 Kokoro soak | not re-run; the route is unchanged since the 2026-10-30 PASS (R1) |
+| P3 patch audit | 13 files / 55 markers intact; no conflict; no new network path on a shipped row; no `ModelNames` change on a shipped row |
+| P1 baseline (`fluidaudio-20261209-235320.json`, old engine) | 21 passed / 1 failed / 0 skipped (22 rows, 16 catalogue models). The fail, `fa-pocket-tts-spanish` 3.12 s vs a 4.8 s band reference, is a stale reference from 2026-12-01, taken before app commits `95a36d8e9` / `d0c790805` / `c7f7d0f90` (Pocket seeded chunks + runaway retry); re-runs give 3.12 s and 2.96 s. Not an engine defect |
+| P5 macOS app build | `** BUILD SUCCEEDED **` |
+| `swift build` (fork), `FluidAudioCatalogueSchemaTests`, `FluidAudioASRDispatchTests`, `FluidAudioKokoroAneSpeakerTests`, `FluidAudioVoiceCoverageTests` | **P10: pending** |
+| `run_fluidaudio_tests.py --compare <P1>` | **P10: pending** (expect Pocket / Phonon-31m durations to drop on short text, R2) |
+| Voice sweeps | Not triggered (§5 voice coverage) |
+| iOS 27 Kokoro soak | **P10: pending — REQUIRED** (R1) |
 
-**macOS cannot verify:** the iOS 27 Kokoro BNNS advisory (R1); the SME robotic-onset bug (A19 Pro / A20 / M5,
-also M5 Macs); keyboard dictation cancel on device (R4); background (ANE-only) behaviour of every row.
+**macOS cannot verify:** the iOS 27 Kokoro BNNS advisory and the new `.cpuOnly` PostAlbert / native Alignment route
+on device (R1); the SME robotic-onset bug (A19 Pro / A20 / M5); background (ANE-only) behaviour of every row.
